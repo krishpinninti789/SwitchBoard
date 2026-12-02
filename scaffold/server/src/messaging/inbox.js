@@ -1,4 +1,5 @@
 import express from 'express';
+import { registerNotes } from './notes.js';
 import { ObjectId } from 'mongodb';
 import { workspaceEvent } from '../eventRelay.js';
 
@@ -100,5 +101,6 @@ export async function createInboxRouter(db, config, auth, messaging) {
     res.sendStatus(204);
   }));
 
+  await registerNotes(router, db, route, before, sortCursor);
   return router;
 }

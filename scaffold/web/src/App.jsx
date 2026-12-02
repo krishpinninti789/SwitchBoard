@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import './inbox.css';
+import { PrivateNotes } from './PrivateNotes.jsx';
 import { useWorkspaceEvents } from './useWorkspaceEvents.js';
 
 async function api(path, method = 'GET', body) {
@@ -65,6 +66,7 @@ export function App() {
 
 function Inbox({ workspace, agent }) {
   const { revision, connected } = useWorkspaceEvents(workspace);
+  const [workspaceKey, setWorkspaceKey] = useState(null);
   const query = '?workspace=' + encodeURIComponent(workspace);
   const [page, setPage] = useState(null);
   const [cursor, setCursor] = useState('');
@@ -118,12 +120,12 @@ function Inbox({ workspace, agent }) {
         }}>Next</button>}
       </div>
     </aside>
-    {selected ? <Chat key={selected._id} chat={selected} query={query} agent={agent} update={setSelected} revision={revision} connected={connected} /> :
+    {selected ? <Chat key={selected._id} chat={selected} query={query} agent={agent} update={setSelected} revision={revision} connected={connected} workspace={workspace} workspaceKey={workspaceKey} setWorkspaceKey={setWorkspaceKey} /> :
       <section className="detail"><p>Select a conversation to view its messages.</p></section>}
   </main>;
 }
 
-function Chat({ chat, query, agent, update, revision, connected }) {
+function Chat({ chat, query, agent, update, revision, connected, workspace, workspaceKey, setWorkspaceKey }) {
   const base = '/api/conversations/' + chat._id;
   const [page, setPage] = useState(null);
   const [older, setOlder] = useState([]);
@@ -210,5 +212,6 @@ function Chat({ chat, query, agent, update, revision, connected }) {
       <textarea id="reply" value={draft} maxLength={4000} disabled={busy} onChange={(event) => setDraft(event.target.value)} rows={3} />
       <button className="primary" disabled={busy || !draft.trim()}>Send reply</button>
     </form>
+    <PrivateNotes api={api} workspace={workspace} conversation={chat._id} revision={revision} workspaceKey={workspaceKey} setWorkspaceKey={setWorkspaceKey} />
   </section>;
 }

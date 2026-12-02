@@ -178,6 +178,7 @@ export async function createMessaging(db, redis, config, realtime) {
   }
 
   async function reset() {
+    await db.collection('notes').deleteMany({});
     await messages.deleteMany({});
     await conversations.deleteMany({});
     await redis.del(...workspaces.map(delayKey));

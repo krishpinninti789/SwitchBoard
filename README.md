@@ -59,3 +59,9 @@ npm --prefix scaffold/server test
 ```
 
 The tests create a temporary MongoDB database and Redis namespace, exercise webhook signing and duplicate handling, and verify recovery from interrupted event publication. They use `MONGO_URL` and `REDIS_URL` when provided, or the local Compose addresses by default.
+
+## Private notes
+
+Open a conversation and expand **Private notes**. Generate a workspace key once and share it with the intended agents through a trusted channel outside the app. Each agent unlocks notes with that key. The browser handles encryption and decryption under HTTPS or localhost. See [PROTOCOL.md](PROTOCOL.md) for key handling and limitations.
+
+Run the cryptographic round-trip and tamper test with `node --test scaffold/web/test/notesCrypto.test.js`.

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 export const workspaceEvent = (frame) => ({ id: randomUUID(), frame });
 
 export async function createEventRelay(db, realtime) {
-  const collections = [db.collection('messages'), db.collection('conversations')];
+  const collections = [db.collection('messages'), db.collection('conversations'), db.collection('notes')];
   await Promise.all(collections.map((collection) => collection.createIndex(
     { 'pendingEvents.0': 1 }, { partialFilterExpression: { 'pendingEvents.0': { $exists: true } } },
   )));
