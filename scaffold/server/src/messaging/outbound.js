@@ -1,4 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import { workspaceEvent } from '../eventRelay.js';
+
+const finishSend = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return end
+if tonumber(ARGV[2]) > 0 then
+  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return redis.call('DEL', KEYS[1])
+`;
+
+function statusEvent(contact, clientRef, status) {
+  return workspaceEvent({ type: 'message.status', contact, client_ref: clientRef, status });
+}
 
 const ready = (now) => ({
   direction: 'outbound',
@@ -33,54 +46,46 @@ export async function createMessaging(db, redis, config, realtime) {
 
   async function reply({ workspace, contact, text, client_ref: clientRef }) {
     const key = { workspaceId: workspace, direction: 'outbound', clientRef };
-    const prior = await messages.findOne(key);
-    if (prior) {
-      await announceStatus(prior, 'queued');
-      return;
-    }
+    if (await messages.findOne(key, { projection: { _id: 1 } })) return;
     const now = new Date();
     const conversation = await ensureConversation(workspace, contact, now);
     try {
       await messages.insertOne({
         ...key, conversationId: conversation._id, contact, text, occurredAt: now,
         status: 'queued', attempts: 0, nextAttemptAt: now, leaseUntil: new Date(0),
+        pendingEvents: [statusEvent(contact, clientRef, 'queued')],
       });
     } catch (error) {
       if (error.code !== 11000) throw error;
     }
     await conversations.updateOne({ _id: conversation._id }, { $max: { lastActivityAt: now } });
-    const stored = await messages.findOne(key);
-    if (stored) await announceStatus(stored, 'queued');
   }
 
   async function claim({ workspace, contact, agent }) {
     const conversation = await ensureConversation(workspace, contact, new Date());
-    const result = await conversations.updateOne({
-      _id: conversation._id, assigneeSub: { $in: [null, agent] },
-    }, { $set: { assigneeSub: agent } });
-    if (!result.matchedCount) return false;
-    await realtime.publish(workspace, {
-      type: 'conversation.assigned', contact, assignee: agent,
-    }, 'assigned:' + conversation._id);
-    return true;
-  }
-
-  function announceStatus(message, status) {
-    return realtime.publish(message.workspaceId, {
-      type: 'message.status', contact: message.contact, client_ref: message.clientRef, status,
-    }, 'status:' + message._id + ':' + status);
+    const key = { _id: conversation._id, workspaceId: workspace };
+    const result = await conversations.updateOne({ ...key, assigneeSub: null }, {
+      $set: { assigneeSub: agent },
+      $push: { pendingEvents: workspaceEvent({ type: 'conversation.assigned', contact, assignee: agent }) },
+    });
+    return result.matchedCount === 1 || Boolean(await conversations.findOne({ ...key, assigneeSub: agent }));
   }
 
   async function onStatus(event) {
     const { status, client_ref: clientRef, message_id: providerMessageId } = event.data ?? {};
     if (!['sent', 'delivered', 'failed'].includes(status) ||
         typeof clientRef !== 'string' || typeof providerMessageId !== 'string') return;
-    const message = await messages.findOneAndUpdate({
+    const eligible = {
       direction: 'outbound', workspaceId: event.workspace, clientRef,
-      attempts: { $gt: 0 }, status: { $in: ['queued', 'sent', status] },
+      attempts: { $gt: 0 }, status: { $in: status === 'sent' ? ['queued'] : ['queued', 'sent'] },
       $or: [{ providerMessageId }, { providerMessageId: { $exists: false } }],
-    }, { $set: { status, providerMessageId } }, { returnDocument: 'after' });
-    if (message) await announceStatus(message, status);
+    };
+    const message = await messages.findOne(eligible, { projection: { contact: 1 } });
+    if (!message) return;
+    await messages.updateOne({ _id: message._id, ...eligible }, {
+      $set: { status, providerMessageId },
+      $push: { pendingEvents: statusEvent(message.contact, clientRef, status) },
+    });
   }
 
   const delayKey = (workspace) => 'switchboard:' + db.databaseName + ':pigeon:' + workspace;
@@ -89,9 +94,20 @@ export async function createMessaging(db, redis, config, realtime) {
     const now = new Date();
     const query = { workspaceId, ...ready(now) };
     if (!await messages.findOne(query, { projection: { _id: 1 } })) return;
-    // A workspace shares its pacing and Retry-After window across workers.
-    if (!await redis.set(delayKey(workspaceId), '1', 'PX', 260, 'NX')) return;
+    // Keep the workspace locked until the provider response sets its cooldown.
     const leaseId = randomUUID();
+    const key = delayKey(workspaceId);
+    if (!await redis.set(key, leaseId, 'PX', 6000, 'NX')) return;
+    const startedAt = Date.now();
+    let cooldown = 0;
+    try {
+      cooldown = await dispatch(workspaceId, query, leaseId);
+    } finally {
+      await redis.eval(finishSend, 1, key, leaseId, Math.max(cooldown ?? 0, 260 - (Date.now() - startedAt)));
+    }
+  }
+
+  async function dispatch(workspaceId, query, leaseId) {
     const message = await messages.findOneAndUpdate(query, {
       $set: { leaseId, leaseUntil: new Date(Date.now() + 8000) },
       $inc: { attempts: 1 },
@@ -112,8 +128,10 @@ export async function createMessaging(db, redis, config, realtime) {
       });
       if (result.ok) {
         const accepted = await result.json();
+        if (typeof accepted.id !== 'string' || !accepted.id) throw new Error('Missing Pigeon message id');
         await messages.updateOne({ _id: message._id, leaseId, status: 'queued' }, {
           $set: { status: 'sent', providerMessageId: accepted.id },
+          $push: { pendingEvents: statusEvent(message.contact, message.clientRef, 'sent') },
         });
         return;
       }
@@ -123,8 +141,10 @@ export async function createMessaging(db, redis, config, realtime) {
 
     const filter = { _id: message._id, leaseId, status: 'queued' };
     if (result?.status >= 400 && result.status < 500 && result.status !== 429 && result.status !== 408) {
-      const failed = await messages.updateOne(filter, { $set: { status: 'failed' } });
-      if (failed.modifiedCount) await announceStatus(message, 'failed');
+      await messages.updateOne(filter, {
+        $set: { status: 'failed' },
+        $push: { pendingEvents: statusEvent(message.contact, message.clientRef, 'failed') },
+      });
       return;
     }
 
@@ -132,12 +152,13 @@ export async function createMessaging(db, redis, config, realtime) {
     if (result?.status === 429) {
       const seconds = Number(result.headers.get('retry-after'));
       delay = (Number.isFinite(seconds) && seconds > 0 ? seconds : 2) * 1000 + 100;
-      await redis.set(delayKey(workspaceId), '1', 'PX', delay);
+
     }
     await messages.updateOne(filter, {
       $set: { nextAttemptAt: new Date(Date.now() + delay), leaseUntil: new Date(0) },
       $unset: { leaseId: '' },
     });
+    return result?.status === 429 ? delay : 0;
   }
 
   function start() {

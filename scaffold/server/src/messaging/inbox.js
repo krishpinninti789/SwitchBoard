@@ -1,5 +1,6 @@
 import express from 'express';
 import { ObjectId } from 'mongodb';
+import { workspaceEvent } from '../eventRelay.js';
 
 const route = (action) => (req, res, next) => action(req, res).catch(next);
 const sortCursor = (date, id) => date.toISOString() + '~' + id;
@@ -12,7 +13,7 @@ function before(value, field) {
   return { $or: [{ [field]: { $lt: date } }, { [field]: date, _id: { $lt: new ObjectId(id) } }] };
 }
 
-export async function createInboxRouter(db, config, auth, messaging, publish) {
+export async function createInboxRouter(db, config, auth, messaging) {
   const router = express.Router();
   const conversations = db.collection('conversations');
   const messages = db.collection('messages');
@@ -47,7 +48,7 @@ export async function createInboxRouter(db, config, auth, messaging, publish) {
   router.get('/conversations', route(async (req, res) => {
     const cursor = before(req.query.cursor, 'lastActivityAt');
     if (!cursor) return res.sendStatus(400);
-    const rows = await conversations.find({ workspaceId: req.workspace, ...cursor })
+    const rows = await conversations.find({ workspaceId: req.workspace, ...cursor }, { projection: { pendingEvents: 0 } })
       .sort({ lastActivityAt: -1, _id: -1 }).limit(31).toArray();
     const items = rows.slice(0, 30);
     const last = items.at(-1);
@@ -88,11 +89,14 @@ export async function createInboxRouter(db, config, auth, messaging, publish) {
   router.patch('/conversations/:id', route(async (req, res) => {
     const { state } = req.body ?? {};
     if (!['open', 'pending', 'closed'].includes(state)) return res.sendStatus(400);
-    const updated = await conversations.updateOne({ _id: req.chat._id, workspaceId: req.workspace }, { $set: { state } });
-    if (!updated.matchedCount) return res.sendStatus(404);
-    if (updated.modifiedCount) await publish(req.workspace, {
-      type: 'conversation.state', contact: req.chat.contact, state,
+    const key = { _id: req.chat._id, workspaceId: req.workspace };
+    const updated = await conversations.updateOne({ ...key, state: { $ne: state } }, {
+      $set: { state },
+      $push: { pendingEvents: workspaceEvent({ type: 'conversation.state', contact: req.chat.contact, state }) },
     });
+    if (!updated.matchedCount && !await conversations.findOne(key, { projection: { _id: 1 } })) {
+      return res.sendStatus(404);
+    }
     res.sendStatus(204);
   }));
 

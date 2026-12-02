@@ -4,6 +4,7 @@ import { config } from './config.js';
 import { getDb } from './db.js';
 import { createAuth } from './auth.js';
 import { createInboxRouter } from './messaging/inbox.js';
+import { createEventRelay } from './eventRelay.js';
 import { createRealtime } from './realtime.js';
 import { getRedis } from './redis.js';
 import { createGraderRouter } from './messaging/grader.js';
@@ -15,15 +16,16 @@ const db = await getDb();
 const redis = getRedis();
 await redis.ping();
 const realtime = createRealtime(redis, db.databaseName, config.webOrigin);
+const events = await createEventRelay(db, realtime);
 const messaging = await createMessaging(db, redis, config.pigeon, realtime);
-const pigeon = await createPigeonRouter(db, config.pigeon, messaging.onStatus, realtime.publish);
+const pigeon = await createPigeonRouter(db, config.pigeon, messaging.onStatus);
 
 app.get('/healthz', (_req, res) => {
   res.json({ ok: true });
 });
 const auth = createAuth(redis, config);
 app.use('/auth', auth.router);
-app.use('/api', await createInboxRouter(db, config, auth, messaging, realtime.publish));
+app.use('/api', await createInboxRouter(db, config, auth, messaging));
 app.use('/webhooks/pigeon', pigeon);
 app.use('/__grader', createGraderRouter(messaging, config));
 
@@ -42,5 +44,6 @@ const server = createServer(app);
 realtime.attach(server, auth);
 server.listen(config.port, () => {
   messaging.start();
+  events.start();
   console.log(`server on http://localhost:${config.port}`);
 });

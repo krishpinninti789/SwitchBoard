@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import express from 'express';
+import { workspaceEvent } from '../eventRelay.js';
 
 function hasValidSignature(body, header, secret) {
   const match = /^t=(\d+),v1=([a-f\d]{64})$/i.exec(header ?? '');
@@ -14,7 +15,7 @@ function hasValidSignature(body, header, secret) {
   return timingSafeEqual(expected, Buffer.from(match[2], 'hex'));
 }
 
-export async function createPigeonRouter(db, config, onStatus, publish) {
+export async function createPigeonRouter(db, config, onStatus) {
   const conversations = db.collection('conversations');
   const messages = db.collection('messages');
   await Promise.all([
@@ -72,13 +73,7 @@ export async function createPigeonRouter(db, config, onStatus, publish) {
         direction: 'inbound',
         $or: [{ providerEventId: event.id }, { providerMessageId: data.message_id }],
       });
-      const announce = (messageId) => publish(workspaceId, {
-        type: 'message.inbound', contact: data.from, message_id: messageId,
-      }, 'inbound:' + messageId);
-      if (existing) {
-        await announce(existing.providerMessageId);
-        return res.sendStatus(204);
-      }
+      if (existing) return res.sendStatus(204);
 
       const key = { workspaceId, contact: data.from };
       const update = {
@@ -102,11 +97,12 @@ export async function createPigeonRouter(db, config, onStatus, publish) {
           providerMessageId: data.message_id,
           text: data.text,
           occurredAt,
-        });
+          pendingEvents: [workspaceEvent({
+            type: 'message.inbound', contact: data.from, message_id: data.message_id,
+          })],        });
       } catch (error) {
         if (error.code !== 11000) throw error;
       }
-      await announce(data.message_id);
       return res.sendStatus(204);
     } catch (error) {
       return next(error);

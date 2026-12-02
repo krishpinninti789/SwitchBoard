@@ -38,3 +38,14 @@ Remove-Item Env:MONGO_URL
 The supplied harness invokes `sh`. On Windows, run from an environment with Git for Windows' `bin` directory on PATH.
 
 To run only Level 5, use `node harness/check.js --levels 5` with the same disposable database setup. The direct command also works in PowerShell if npm consumes the level option.
+
+## Crash and failover checks
+
+Run these commands on Linux or in the provided dev container so the harness can kill the server process groups. Use a disposable database and simulator.
+
+```sh
+node harness/check.js --levels 2,3
+npm run check:full
+```
+
+The full run covers Levels 1, 2, 3, and 5 and writes `CHECK_REPORT.json`. The evaluation team's Level 4 cases are not included in the local harness.
