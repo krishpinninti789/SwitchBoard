@@ -1,20 +1,38 @@
-import express from 'express';
+import express, { type ErrorRequestHandler } from 'express';
 import { createServer } from 'node:http';
 import { config } from './config.js';
 import { getDb } from './db.js';
+import { getRedis } from './redis.js';
+import { createGraderRouter } from './messaging/grader.js';
+import { createMessaging } from './messaging/outbound.js';
 import { createPigeonRouter } from './messaging/pigeon.js';
 
 const app = express();
 const db = await getDb();
-const pigeon = await createPigeonRouter(db, config.pigeon);
+const redis = getRedis();
+await redis.ping();
+const messaging = await createMessaging(db, redis, config.pigeon);
+const pigeon = await createPigeonRouter(db, config.pigeon, messaging.onStatus);
 
 app.get('/healthz', (_req, res) => {
   res.json({ ok: true });
 });
-
 app.use('/webhooks/pigeon', pigeon);
+app.use('/__grader', createGraderRouter(messaging, config));
+
+const handleError: ErrorRequestHandler = (error, _req, res, _next) => {
+  const status = Number(error.status);
+  if (status >= 400 && status < 500) {
+    res.status(status).json({ error: 'Invalid request' });
+    return;
+  }
+  console.error('Request failed', error);
+  res.status(500).json({ error: 'Request could not be completed' });
+};
+app.use(handleError);
 
 const server = createServer(app);
 server.listen(config.port, () => {
+  messaging.start();
   console.log(`server on http://localhost:${config.port}`);
 });
