@@ -49,3 +49,13 @@ npm run check:full
 ```
 
 The full run covers Levels 1, 2, 3, and 5 and writes `CHECK_REPORT.json`. The evaluation team's Level 4 cases are not included in the local harness.
+
+## Focused integration tests
+
+With MongoDB and Redis running, run:
+
+```powershell
+npm --prefix scaffold/server test
+```
+
+The tests create a temporary MongoDB database and Redis namespace, exercise webhook signing and duplicate handling, and verify recovery from interrupted event publication. They use `MONGO_URL` and `REDIS_URL` when provided, or the local Compose addresses by default.

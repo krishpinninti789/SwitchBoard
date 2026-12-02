@@ -11,3 +11,4 @@
 - The Level 1 regression check after WebSocket integration also passed at 24/24.
 - Streams retain all events for the grader replay contract. Production retention and recovery after Redis itself loses stored history are future work.
 - The Linux full grader run passed at 75/75, including Level 2 at 14/14 and Level 3 at 22/22. Separate webhook contract smoke checks passed. The evaluation team provides the private Level 4 checks.
+- The Node test runner covers the webhook response contract and relay recovery with real MongoDB and Redis. The tests use isolated data and leave the production configuration untouched.

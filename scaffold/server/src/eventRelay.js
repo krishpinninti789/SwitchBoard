@@ -7,7 +7,7 @@ export async function createEventRelay(db, realtime) {
   await Promise.all(collections.map((collection) => collection.createIndex(
     { 'pendingEvents.0': 1 }, { partialFilterExpression: { 'pendingEvents.0': { $exists: true } } },
   )));
-  let busy = false;
+
 
   async function drain(collection) {
     const pending = await collection.find({ 'pendingEvents.0': { $exists: true } }, {
@@ -22,20 +22,22 @@ export async function createEventRelay(db, realtime) {
   }
 
   function start() {
-    setInterval(async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        await Promise.allSettled(collections.map(drain)).then((results) => {
-          for (const result of results) {
-            if (result.status === 'rejected') console.error('Workspace event relay failed', result.reason.message);
-          }
-        });
-      } finally {
-        busy = false;
-      }
-    }, 150).unref();
+    let running;
+    const timer = setInterval(() => {
+      if (running) return;
+      running = Promise.allSettled(collections.map(drain)).then((results) => {
+        for (const result of results) {
+          if (result.status === 'rejected') console.error('Workspace event relay failed', result.reason.message);
+        }
+      }).finally(() => {
+        running = undefined;
+      });
+    }, 150);
+    timer.unref();
+    return async () => {
+      clearInterval(timer);
+      await running;
+    };
   }
-
   return { start };
 }
