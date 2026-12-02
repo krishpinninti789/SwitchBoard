@@ -2,6 +2,8 @@ import express, { type ErrorRequestHandler } from 'express';
 import { createServer } from 'node:http';
 import { config } from './config.js';
 import { getDb } from './db.js';
+import { createAuth } from './auth.js';
+import { createInboxRouter } from './messaging/inbox.js';
 import { getRedis } from './redis.js';
 import { createGraderRouter } from './messaging/grader.js';
 import { createMessaging } from './messaging/outbound.js';
@@ -17,6 +19,9 @@ const pigeon = await createPigeonRouter(db, config.pigeon, messaging.onStatus);
 app.get('/healthz', (_req, res) => {
   res.json({ ok: true });
 });
+const auth = createAuth(redis, config);
+app.use('/auth', auth.router);
+app.use('/api', await createInboxRouter(db, config, auth, messaging));
 app.use('/webhooks/pigeon', pigeon);
 app.use('/__grader', createGraderRouter(messaging, config));
 

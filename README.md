@@ -1,6 +1,6 @@
 # Switchboard
 
-Switchboard is a shared support inbox built with MongoDB, Express, React, and Node.js. The current build stores signed inbound messages, queues outbound replies, applies delivery updates, and supports atomic conversation claims through the grader API. The React scaffold displays backend connectivity.
+Switchboard is a shared support inbox built with MongoDB, Express, React, and Node.js. The current build stores signed inbound messages, queues outbound replies, applies delivery updates, and supports atomic conversation claims through the grader API. Agents can sign in through the mock identity provider and use the React inbox to open, claim, track, and reply to conversations.
 
 ## Run locally
 
@@ -21,7 +21,7 @@ Invoke-RestMethod http://localhost:4000/healthz
 npm run inbound
 ```
 
-To open the React scaffold, run `npm run scaffold:web` in another terminal and visit http://localhost:5173. Vite proxies health requests to the backend. See [.env.example](.env.example) for configuration and [PIGEON.md](PIGEON.md) for the simulator contract.
+To open the inbox, run `npm run scaffold:web` in another terminal and visit http://localhost:5173. Click **Sign in** and select a mock user such as Ben Ortiz for Acme or Eli Novak for both workspaces. Run `npm run inbound` to create a sample Acme conversation, then open it, claim it, change its status, or send a reply. Vite proxies app requests to Express on the same browser origin. If the backend uses a different port, point the Vite process at it with `SWITCHBOARD_API_URL` and keep the registered `OIDC_REDIRECT_URI` and `WEB_ORIGIN` aligned with the URLs serving the callback and frontend. See [.env.example](.env.example) for configuration and [PIGEON.md](PIGEON.md) for the simulator contract.
 
 See [DECISIONS.md](DECISIONS.md) for the current implementation and known gaps.
 
