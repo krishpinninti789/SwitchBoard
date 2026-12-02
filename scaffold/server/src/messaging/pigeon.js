@@ -14,7 +14,7 @@ function hasValidSignature(body, header, secret) {
   return timingSafeEqual(expected, Buffer.from(match[2], 'hex'));
 }
 
-export async function createPigeonRouter(db, config, onStatus = async () => {}) {
+export async function createPigeonRouter(db, config, onStatus, publish) {
   const conversations = db.collection('conversations');
   const messages = db.collection('messages');
   await Promise.all([
@@ -72,7 +72,13 @@ export async function createPigeonRouter(db, config, onStatus = async () => {}) 
         direction: 'inbound',
         $or: [{ providerEventId: event.id }, { providerMessageId: data.message_id }],
       });
-      if (existing) return res.sendStatus(204);
+      const announce = (messageId) => publish(workspaceId, {
+        type: 'message.inbound', contact: data.from, message_id: messageId,
+      }, 'inbound:' + messageId);
+      if (existing) {
+        await announce(existing.providerMessageId);
+        return res.sendStatus(204);
+      }
 
       const key = { workspaceId, contact: data.from };
       const update = {
@@ -100,6 +106,7 @@ export async function createPigeonRouter(db, config, onStatus = async () => {}) 
       } catch (error) {
         if (error.code !== 11000) throw error;
       }
+      await announce(data.message_id);
       return res.sendStatus(204);
     } catch (error) {
       return next(error);

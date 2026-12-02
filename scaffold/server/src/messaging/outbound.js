@@ -7,7 +7,7 @@ const ready = (now) => ({
   leaseUntil: { $lte: now },
 });
 
-export async function createMessaging(db, redis, config) {
+export async function createMessaging(db, redis, config, realtime) {
   const conversations = db.collection('conversations');
   const messages = db.collection('messages');
   const workspaces = Object.keys(config.apiKeys);
@@ -33,7 +33,11 @@ export async function createMessaging(db, redis, config) {
 
   async function reply({ workspace, contact, text, client_ref: clientRef }) {
     const key = { workspaceId: workspace, direction: 'outbound', clientRef };
-    if (await messages.findOne(key)) return;
+    const prior = await messages.findOne(key);
+    if (prior) {
+      await announceStatus(prior, 'queued');
+      return;
+    }
     const now = new Date();
     const conversation = await ensureConversation(workspace, contact, now);
     try {
@@ -45,6 +49,8 @@ export async function createMessaging(db, redis, config) {
       if (error.code !== 11000) throw error;
     }
     await conversations.updateOne({ _id: conversation._id }, { $max: { lastActivityAt: now } });
+    const stored = await messages.findOne(key);
+    if (stored) await announceStatus(stored, 'queued');
   }
 
   async function claim({ workspace, contact, agent }) {
@@ -52,18 +58,29 @@ export async function createMessaging(db, redis, config) {
     const result = await conversations.updateOne({
       _id: conversation._id, assigneeSub: { $in: [null, agent] },
     }, { $set: { assigneeSub: agent } });
-    return result.matchedCount === 1;
+    if (!result.matchedCount) return false;
+    await realtime.publish(workspace, {
+      type: 'conversation.assigned', contact, assignee: agent,
+    }, 'assigned:' + conversation._id);
+    return true;
+  }
+
+  function announceStatus(message, status) {
+    return realtime.publish(message.workspaceId, {
+      type: 'message.status', contact: message.contact, client_ref: message.clientRef, status,
+    }, 'status:' + message._id + ':' + status);
   }
 
   async function onStatus(event) {
     const { status, client_ref: clientRef, message_id: providerMessageId } = event.data ?? {};
     if (!['sent', 'delivered', 'failed'].includes(status) ||
         typeof clientRef !== 'string' || typeof providerMessageId !== 'string') return;
-    await messages.updateOne({
+    const message = await messages.findOneAndUpdate({
       direction: 'outbound', workspaceId: event.workspace, clientRef,
-      attempts: { $gt: 0 }, status: { $in: ['queued', 'sent'] },
+      attempts: { $gt: 0 }, status: { $in: ['queued', 'sent', status] },
       $or: [{ providerMessageId }, { providerMessageId: { $exists: false } }],
-    }, { $set: { status, providerMessageId } });
+    }, { $set: { status, providerMessageId } }, { returnDocument: 'after' });
+    if (message) await announceStatus(message, status);
   }
 
   const delayKey = (workspace) => 'switchboard:' + db.databaseName + ':pigeon:' + workspace;
@@ -106,7 +123,8 @@ export async function createMessaging(db, redis, config) {
 
     const filter = { _id: message._id, leaseId, status: 'queued' };
     if (result?.status >= 400 && result.status < 500 && result.status !== 429 && result.status !== 408) {
-      await messages.updateOne(filter, { $set: { status: 'failed' } });
+      const failed = await messages.updateOne(filter, { $set: { status: 'failed' } });
+      if (failed.modifiedCount) await announceStatus(message, 'failed');
       return;
     }
 
@@ -142,6 +160,7 @@ export async function createMessaging(db, redis, config) {
     await messages.deleteMany({});
     await conversations.deleteMany({});
     await redis.del(...workspaces.map(delayKey));
+    await realtime.reset(workspaces);
   }
 
   async function snapshot() {

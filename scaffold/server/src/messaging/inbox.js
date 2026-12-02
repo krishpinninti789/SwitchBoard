@@ -12,7 +12,7 @@ function before(value, field) {
   return { $or: [{ [field]: { $lt: date } }, { [field]: date, _id: { $lt: new ObjectId(id) } }] };
 }
 
-export async function createInboxRouter(db, config, auth, messaging) {
+export async function createInboxRouter(db, config, auth, messaging, publish) {
   const router = express.Router();
   const conversations = db.collection('conversations');
   const messages = db.collection('messages');
@@ -89,7 +89,11 @@ export async function createInboxRouter(db, config, auth, messaging) {
     const { state } = req.body ?? {};
     if (!['open', 'pending', 'closed'].includes(state)) return res.sendStatus(400);
     const updated = await conversations.updateOne({ _id: req.chat._id, workspaceId: req.workspace }, { $set: { state } });
-    res.sendStatus(updated.matchedCount ? 204 : 404);
+    if (!updated.matchedCount) return res.sendStatus(404);
+    if (updated.modifiedCount) await publish(req.workspace, {
+      type: 'conversation.state', contact: req.chat.contact, state,
+    });
+    res.sendStatus(204);
   }));
 
   return router;

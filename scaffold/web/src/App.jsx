@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import './inbox.css';
+import { useWorkspaceEvents } from './useWorkspaceEvents.js';
 
 async function api(path, method = 'GET', body) {
   const response = await fetch(path, {
@@ -63,6 +64,7 @@ export function App() {
 }
 
 function Inbox({ workspace, agent }) {
+  const { revision, connected } = useWorkspaceEvents(workspace);
   const query = '?workspace=' + encodeURIComponent(workspace);
   const [page, setPage] = useState(null);
   const [cursor, setCursor] = useState('');
@@ -88,13 +90,13 @@ function Inbox({ workspace, agent }) {
       }
     }
     load();
-    const timer = setInterval(load, 2500);
+    const timer = setInterval(load, connected ? 15000 : 2500);
     return () => { active = false; clearInterval(timer); };
-  }, [query, cursor]);
+  }, [query, cursor, revision, connected]);
 
   return <main className="layout">
     <aside>
-      <h2>Inbox</h2>
+      <h2>Inbox</h2><small role="status">{connected ? 'Live' : 'Connecting to live updates…'}</small>
       {error && <p role="alert">{error}</p>}
       {!page && !error && <p>Loading conversations…</p>}
       {page?.items.length === 0 && <p>No conversations on this page.</p>}
@@ -116,12 +118,12 @@ function Inbox({ workspace, agent }) {
         }}>Next</button>}
       </div>
     </aside>
-    {selected ? <Chat key={selected._id} chat={selected} query={query} agent={agent} update={setSelected} /> :
+    {selected ? <Chat key={selected._id} chat={selected} query={query} agent={agent} update={setSelected} revision={revision} connected={connected} /> :
       <section className="detail"><p>Select a conversation to view its messages.</p></section>}
   </main>;
 }
 
-function Chat({ chat, query, agent, update }) {
+function Chat({ chat, query, agent, update, revision, connected }) {
   const base = '/api/conversations/' + chat._id;
   const [page, setPage] = useState(null);
   const [older, setOlder] = useState([]);
@@ -150,9 +152,9 @@ function Chat({ chat, query, agent, update }) {
       }
     }
     load();
-    const timer = setInterval(load, 1500);
+    const timer = setInterval(load, connected ? 15000 : 1500);
     return () => { active = false; clearInterval(timer); };
-  }, [base, query]);
+  }, [base, query, revision, connected]);
 
   async function act(action) {
     setBusy(true);

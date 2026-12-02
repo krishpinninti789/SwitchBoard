@@ -21,7 +21,7 @@ Invoke-RestMethod http://localhost:4000/healthz
 npm run inbound
 ```
 
-To open the inbox, run `npm run scaffold:web` in another terminal and visit http://localhost:5173. Click **Sign in** and select a mock user such as Ben Ortiz for Acme or Eli Novak for both workspaces. Run `npm run inbound` to create a sample Acme conversation, then open it, claim it, change its status, or send a reply. Vite proxies app requests to Express on the same browser origin. If the backend uses a different port, point the Vite process at it with `SWITCHBOARD_API_URL` and keep the registered `OIDC_REDIRECT_URI` and `WEB_ORIGIN` aligned with the URLs serving the callback and frontend. See [.env.example](.env.example) for configuration and [PIGEON.md](PIGEON.md) for the simulator contract.
+To open the inbox, run `npm run scaffold:web` in another terminal and visit http://localhost:5173. Click **Sign in** and select a mock user such as Ben Ortiz for Acme or Eli Novak for both workspaces. Run `npm run inbound` to create a sample Acme conversation, then open it, claim it, change its status, or send a reply. Vite proxies HTTP and WebSocket requests to Express on the same browser origin. The inbox shows Live when connected and catches up after a disconnect. If the backend uses a different port, point the Vite process at it with `SWITCHBOARD_API_URL` and keep the registered `OIDC_REDIRECT_URI` and `WEB_ORIGIN` aligned with the URLs serving the callback and frontend. See [.env.example](.env.example) for configuration and [PIGEON.md](PIGEON.md) for the simulator contract.
 
 See [DECISIONS.md](DECISIONS.md) for the current implementation and known gaps.
 
@@ -36,3 +36,5 @@ Remove-Item Env:MONGO_URL
 ```
 
 The supplied harness invokes `sh`. On Windows, run from an environment with Git for Windows' `bin` directory on PATH.
+
+To run only Level 5, use `node harness/check.js --levels 5` with the same disposable database setup. The direct command also works in PowerShell if npm consumes the level option.
